@@ -158,8 +158,11 @@ impl Replay {
                         if result.as_object().is_some_and(|v| {
                             v.len() == 1 && v.get("_id").is_some_and(Value::is_string)
                         }) => {}
-                    "1.0/shallowMerge" | "1.0/replace" | "1.0/remove" | "1.0/cancel_job"
-                        if result == json!({}) => {}
+                    // The JSON syscall returns null for these void writes. Older
+                    // prepared traces use an empty object for a void completion.
+                    "1.0/shallowMerge" | "1.0/replace" | "1.0/cancel_job"
+                        if result.is_null() || result == json!({}) => {}
+                    "1.0/remove" if result == json!({}) => {}
                     "1.0/schedule" if result.is_string() => {}
                     _ => return Err("Unsupported replay write or result"),
                 }
@@ -416,6 +419,31 @@ mod tests {
         let mut changed = Replay::new(input).unwrap();
         assert!(changed.get(&json!({"id": "a", "table": null})).is_err());
         assert!(changed.finish().is_err());
+    }
+
+    #[test]
+    fn void_writes_accept_json_null_and_legacy_empty_results() {
+        for operation in ["1.0/shallowMerge", "1.0/replace", "1.0/cancel_job"] {
+            let mut arguments = json!({"id": "item"});
+            if operation != "1.0/cancel_job" {
+                arguments["value"] = json!({"count": 2});
+            }
+            let capture = |result: &str| {
+                trace(
+                    json!([
+                        {"reads": [], "write": {"operation": operation, "arguments": arguments, "result": result}},
+                        {"reads": [], "write": null}
+                    ]),
+                    1,
+                )
+            };
+            for result in ["null", "{}"] {
+                let mut run = Replay::new(capture(result)).unwrap();
+                assert_eq!(run.write(operation, &arguments), Ok(Value::Null));
+                assert_eq!(run.finish(), Ok(1));
+            }
+            assert!(Replay::new(capture(r#"{"count":2}"#)).is_err());
+        }
     }
 
     #[test]

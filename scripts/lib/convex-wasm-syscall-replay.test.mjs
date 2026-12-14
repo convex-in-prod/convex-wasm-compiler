@@ -18,6 +18,16 @@ test("independent reads can reorder but writes retain their request and position
   assert.throws(() => createConvexWasmSyscallReplay(prepared).Convex.asyncSyscall("1.0/shallowMerge", input[2].arguments), /Replay write differs/);
 });
 
+test("patch and replace preserve the JSON null completion across write boundaries", async () => {
+  const args = { table: "items", id: "a", value: { count: 2 } };
+  const input = [call(0, "1.0/shallowMerge", args, null), call(1, "1.0/replace", args, null)];
+  const run = createConvexWasmSyscallReplay(prepareConvexWasmSyscallReplay(input));
+  for (const entry of input) {
+    assert.equal(await run.Convex.asyncSyscall(entry.operation, entry.arguments), "null");
+  }
+  assert.deepEqual(run.assertComplete(), { calls: 2, writeEpochs: 2 });
+});
+
 test("query handles are local and every captured result must be consumed", async () => {
   const input = [call(0, "1.0/queryStream", { query: { source: {} } }, { queryId: 91 }), call(1, "1.0/queryStreamNext", { queryId: 91 }, { done: false, value: { n: 1 } }), call(2, "1.0/queryStreamNext", { queryId: 91 }, { done: true, value: null }), call(3, "1.0/queryCleanup", { queryId: 91 }, {})];
   const prepared = prepareConvexWasmSyscallReplay(input);
